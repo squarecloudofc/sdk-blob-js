@@ -98,6 +98,11 @@ export type SquareCloudBlobOptions = {
  * gives it a new id, so always replace a stored id with the one a call returns.
  * Use the `url` of a result instead of building URLs.
  *
+ * Blob Storage needs an active plan. Without one, every call fails with 401
+ * `PERMISSION_DENIED`, reads and deletes included. When an account has had no
+ * active plan for 30 days or more, its files are deleted, and deleted files
+ * cannot be recovered.
+ *
  * @example
  * ```js
  * import { SquareCloudBlob } from "@squarecloud/blob";
@@ -237,7 +242,8 @@ export class SquareCloudBlob {
 	 * bytes, and 413 `FILE_TOO_LARGE` for a file above the limit of a rule or an
 	 * upload token.
 	 * @throws {SquareCloudBlobError} 403 `STORAGE_QUOTA_EXCEEDED` when the file
-	 * does not fit your storage quota. Delete objects or upgrade your plan.
+	 * does not fit your storage limit. Delete objects, or turn on overage in the
+	 * dashboard.
 	 * @throws {SquareCloudBlobError} 401 `PERMISSION_DENIED` when the account has
 	 * no active plan, and 403 `UPGRADE_REQUIRED` for an option your plan lacks,
 	 * such as `metadata` below Pro.
@@ -371,8 +377,6 @@ export class SquareCloudBlob {
 	 *
 	 * @throws {SquareCloudBlobError} 400 `INVALID_CONTINUATION_TOKEN` when the
 	 * cursor did not come from a previous page. Start again without a cursor.
-	 * @throws {SquareCloudBlobError} 400 `PREFIX_REQUIRED` when the API key is
-	 * restricted to several prefixes. Pass one of them as `prefix`.
 	 * @throws {SquareCloudBlobError} 429 `RATE_LIMITED` past 30 pages every 30
 	 * seconds.
 	 */
@@ -443,8 +447,6 @@ export class SquareCloudBlob {
 	 * @returns The link. Its `expires_at` is set for a temporary link and `null`
 	 * for a permanent one.
 	 *
-	 * @throws {SquareCloudBlobError} 401 `PERMISSION_DENIED` when a temporary link
-	 * is needed and the account has no active plan.
 	 * @throws {SquareCloudBlobError} 404 `OBJECT_NOT_FOUND` when the object does
 	 * not exist.
 	 * @throws {SquareCloudBlobError} 429 `RATE_LIMITED` past 60 calls a minute.
@@ -456,6 +458,11 @@ export class SquareCloudBlob {
 	 * moved, deleted, or made public or private. For links that you can revoke
 	 * one by one, protect with a password or cap by downloads, use
 	 * {@link SquareCloudBlob.shares}.
+	 *
+	 * Downloads through a temporary link count toward the account's daily
+	 * download limit, and the permanent URL of a public object does not. Past
+	 * the limit, the link answers `429` with `Retry-After` until 00:00 UTC.
+	 * {@link SquareCloudBlob.stats} reports today's use in `downloads`.
 	 */
 	downloadUrl(id: string, options: DownloadUrlOptions = {}) {
 		return this.request<DownloadUrl>("GET", "objects/download", {
@@ -471,8 +478,9 @@ export class SquareCloudBlob {
 	 * new id. Replace your stored id with the `id` of its result.
 	 *
 	 * @param ids - One object id, or an array of up to 50.
-	 * @param changes - What to change. A `null` value removes a setting. See
-	 * {@link ObjectChanges}.
+	 * @param changes - What to change. A `null` value removes a setting, except
+	 * that `cache_control: null` returns a public object to the 1-year default.
+	 * See {@link ObjectChanges}.
 	 * @returns One result per object, always as an array. Each result reports its
 	 * own success in `ok`, so check it before you read `id`.
 	 *
@@ -484,9 +492,7 @@ export class SquareCloudBlob {
 	 *
 	 * @remarks
 	 * A failure on one object does not throw. Its result has `ok: false` and a
-	 * `code`. Without an active plan, only making objects private works, and any
-	 * other change reports `PERMISSION_DENIED`. Making a private object public
-	 * also needs the `blob:read` scope.
+	 * `code`. Making a private object public also needs the `blob:read` scope.
 	 *
 	 * @example
 	 * ```js
@@ -511,10 +517,9 @@ export class SquareCloudBlob {
 	 *
 	 * @throws {SquareCloudBlobError} 404 `OBJECT_NOT_FOUND` when the object does
 	 * not exist.
-	 * @throws {SquareCloudBlobError} 403 `PREFIX_NOT_ALLOWED` when the API key is
-	 * restricted to other prefixes.
-	 * @throws {SquareCloudBlobError} 500 `DELETE_FAILED` when storage failed and
-	 * the object may still exist. Try again.
+	 * @throws {SquareCloudBlobError} 500 `DELETE_FAILED` when storage failed, or
+	 * when another request was deleting or replacing the object at the same
+	 * moment. The object may still exist, so try again.
 	 */
 	delete(id: string): Promise<void>;
 	/**
@@ -522,8 +527,9 @@ export class SquareCloudBlob {
 	 *
 	 * @param ids - Up to 100 object ids.
 	 * @returns The ids that were deleted, the ids that did not exist, and the ids
-	 * that failed, each with its code. A missing object or a failure on one
-	 * object does not throw.
+	 * that failed, each with its code, such as `OBJECT_BUSY` or `DELETE_FAILED`.
+	 * A missing object or a failure on one object does not throw. A failed object
+	 * may still exist, so try its id again.
 	 *
 	 * @throws {SquareCloudBlobError} 400 `TOO_MANY_OBJECTS` for more than 100 ids.
 	 */
@@ -547,10 +553,7 @@ export class SquareCloudBlob {
 		} catch (error) {
 			if (!(error instanceof SquareCloudBlobError)) throw error;
 			if (error.code === "OBJECT_NOT_FOUND") result.not_found.push(ids[0]);
-			else if (
-				error.code === "DELETE_FAILED" ||
-				error.code === "PREFIX_NOT_ALLOWED"
-			)
+			else if (error.code === "DELETE_FAILED")
 				result.failed.push({ id: ids[0], code: error.code });
 			else throw error;
 		}
@@ -577,12 +580,10 @@ export class SquareCloudBlob {
 	 * @throws {SquareCloudBlobError} 404 `OBJECT_NOT_FOUND` when the source does
 	 * not exist, and 400 `SAME_OBJECT` when the destination is the source.
 	 * @throws {SquareCloudBlobError} 403 `MISSING_SCOPE` when the API key lacks
-	 * `blob:read`, which a copy needs on top of `blob:write`. 403
-	 * `PREFIX_NOT_ALLOWED` when the source or the destination is outside the
-	 * prefixes of the API key.
+	 * `blob:read`, which a copy needs on top of `blob:write`.
 	 * @throws {SquareCloudBlobError} 403 `STORAGE_QUOTA_EXCEEDED` when the copy
-	 * does not fit your storage quota, and 401 `PERMISSION_DENIED` when the
-	 * account has no active plan.
+	 * does not fit your storage limit. Delete objects, or turn on overage in the
+	 * dashboard.
 	 *
 	 * @remarks
 	 * The rules of the destination prefix apply as they do to an upload, so a
@@ -626,14 +627,16 @@ export class SquareCloudBlob {
 
 	/**
 	 * Returns the storage usage of the account, the storage your plan includes,
-	 * and an estimate of the cost of usage above it.
+	 * your overage settings, this month's daily usage, what this month's overage
+	 * is projected to cost and today's downloads against the daily download
+	 * limit.
 	 *
-	 * @returns The object count and bytes stored, the bytes your plan includes,
-	 * this month's daily average and a cost estimate. The estimate is not
-	 * charged.
+	 * @returns The object count and bytes stored, the included storage, the
+	 * overage settings with the limit uploads can reach, the projected cost,
+	 * this month's storage day by day and today's downloads with their limits.
+	 * With overage on, `billing.totalEstimate` projects what this month's
+	 * overage will cost. See {@link Stats}.
 	 *
-	 * @throws {SquareCloudBlobError} 403 `PREFIX_NOT_ALLOWED` when the API key is
-	 * restricted to prefixes. Account stats need a key for the whole account.
 	 * @throws {SquareCloudBlobError} 429 `RATE_LIMITED` past 20 calls a minute.
 	 *
 	 * @remarks
@@ -670,8 +673,6 @@ export class SquareCloudBlob {
 		 * `extra.prefix`.
 		 * @throws {SquareCloudBlobError} 403 `UPGRADE_REQUIRED` past the number of
 		 * rules your plan allows, or for a setting it lacks.
-		 * @throws {SquareCloudBlobError} 403 `PREFIX_NOT_ALLOWED` when the API key is
-		 * restricted to prefixes. Rules need a key for the whole account.
 		 *
 		 * @remarks
 		 * Plans allow up to 5 rules, Pro allows 10 and Enterprise allows 20. A rule
@@ -699,9 +700,8 @@ export class SquareCloudBlob {
 		 * can be used. See {@link UploadTokenOptions}.
 		 * @returns The token, when it expires and how many uploads it allows.
 		 *
-		 * @throws {SquareCloudBlobError} 403 `PREFIX_NOT_ALLOWED` when an API key
-		 * restricted to prefixes asks for a prefix outside them, and 403
-		 * `UPGRADE_REQUIRED` for an option your plan lacks.
+		 * @throws {SquareCloudBlobError} 403 `UPGRADE_REQUIRED` for an option your
+		 * plan lacks.
 		 * @throws {SquareCloudBlobError} 400 `UPLOAD_TOKEN_TOO_LARGE` when the token
 		 * would carry too many settings. Metadata is the usual cause.
 		 * @throws {SquareCloudBlobError} 401 `PERMISSION_DENIED` when the account has
@@ -750,15 +750,20 @@ export class SquareCloudBlob {
 		 * public URL, so the password, download cap and expiration do not protect
 		 * the file. Make the object private with {@link SquareCloudBlob.update}
 		 * before you share it. A link stops working when the object is moved,
-		 * deleted, overwritten, or made public or private.
+		 * deleted, overwritten, or made public or private. It also stops when the
+		 * API key that created it is revoked, regenerated or expires, and when the
+		 * session that created it logs out. Downloads of a private object through
+		 * the link count toward the account's daily download limit, as those of
+		 * {@link SquareCloudBlob.downloadUrl} do.
 		 */
 		create: (object: string, options: ShareOptions = {}) =>
 			this.request<Share>("POST", "shares", { json: { object, ...options } }),
 		/**
 		 * Returns the active share links.
 		 *
-		 * @returns Every active share. An API key restricted to prefixes sees only
-		 * the shares of objects inside them.
+		 * @returns Every active share. A link that stopped working, such as one
+		 * created by a revoked API key, is left out and no longer counts toward the
+		 * limit of 1000.
 		 */
 		list: async () =>
 			(await this.request<{ shares: ListedShare[] }>("GET", "shares")).shares,
@@ -816,6 +821,12 @@ export class SquareCloudBlob {
 	 * pass {@link SquareCloudBlob.s3Credentials} to another S3 client.
 	 * @throws {SquareCloudBlobError} The errors of
 	 * {@link SquareCloudBlob.s3Credentials}.
+	 *
+	 * @remarks
+	 * `GetObject` counts toward the account's daily download limit. Past it,
+	 * the gateway answers `403 AccessDenied` until 00:00 UTC, which S3 clients
+	 * do not retry. {@link SquareCloudBlob.stats} reports today's use in
+	 * `downloads`.
 	 *
 	 * @example
 	 * ```js

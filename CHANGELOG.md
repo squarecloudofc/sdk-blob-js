@@ -1,5 +1,30 @@
 # @squarecloud/blob
 
+## 4.3.0
+
+### Minor Changes
+
+- `Stats` declares overage, the daily usage of the month and today's downloads, `OBJECT_BUSY` is a known code, and the documentation covers the daily download limit, accounts without a plan, the cache defaults and share links that end with their API key.
+  
+  **Changes**
+  
+  - `Stats` declares every field that `stats()` returns. `plan.legacy` is the previous quota (`included`, `until`) while it lasts, or `null`. `overage` has `enabled`, `cap`, `suspended`, `limit`, which is what uploads can reach, and `max_gb`, the highest cap the plan allows, where `0` means no overage and `null` means no ceiling. `month.daily` has one `{ day, storage, billable }` per day of the month so far. `billing` adds `billable`, `pricePerGB`, `tierGB`, `tierPricePerGB` and `minimum`. These fields were already in the response, so the cast is no longer needed.
+  - `Stats` declares `downloads`, today's downloads against the account's daily download limit: `bytes`, `count`, `limit_bytes`, `limit_count` and `resets_at`, the next 00:00 UTC. S3 `GetObject` and temporary and share links count, and public URLs on the CDN never do. `limit_bytes` is a multiple of what the account stores, so uploading raises it, and both limits are larger on bigger plans.
+  - `OBJECT_BUSY` is added to `BlobErrorCode`. A batch `delete()` reports it in `failed` when another request was deleting or replacing the same object at that moment. The object may still exist, so try that id again. A single `delete(id)` that loses the same race throws `500 DELETE_FAILED`.
+  - Blob Storage needs an active plan for every call. Without one, every call fails with `401 PERMISSION_DENIED`, reads and deletes included, the S3 gateway refuses every operation, and the account's temporary and share links stop working. When an account has had no active plan for 30 days or more, its files are deleted, and deleted files cannot be recovered. The README, the `SquareCloudBlob` documentation and `PERMISSION_DENIED` say so.
+  - The README and the documentation of `downloadUrl()`, `shares.create()` and `s3()` describe the daily download limit. Past it, the S3 gateway answers `403 AccessDenied` and links answer `429` with `Retry-After`, the seconds until 00:00 UTC. The download that crosses the limit is still served, a refused download does not count, and bytes a download did not send are given back. The SDK itself never downloads, so its retries do not change.
+  - The README says that a temporary link or an S3 `GetObject` answers `503` when storage cannot read that one object at the moment or does not start sending it within 20 seconds, and that a later try can pass.
+  - A share link also stops working when the API key that created it is revoked, regenerated or expires, and when the session that created it logs out. `shares.list()` leaves those links out, and they no longer count toward the limit of 1000 active links.
+  - Outside Enterprise, a `max-age` under 1 day is raised to 86400 seconds without an error. A public object without a Cache-Control setting of its own is cached for 1 year (`public, max-age=31536000`), and `cache_control: null` in `update()` returns a public object to that default. `CacheControl`, `PutOptions.cache_control`, `ObjectInfo.cache_control`, `ObjectChanges.cache_control` and the README say so.
+  - The README warns that overwriting a public object under the same name refreshes the CDN, but a browser that already downloaded the file can keep the old one for as long as its cache allows, which is 1 year by default. For a file you replace in place, set a shorter `cache_control`, or upload with `security_hash: true` and store the new URL.
+  
+  **Fixes**
+  
+  - The documentation of `put()` said to upgrade your plan on `403 STORAGE_QUOTA_EXCEEDED`. A larger plan does not raise the limit, which is the storage the plan includes plus the overage cap when overage is on. The documentation of `put()`, `copy()` and `STORAGE_QUOTA_EXCEEDED`, and the README, now say to delete objects or turn on overage in the dashboard.
+  - The `Stats` and `stats()` documentation and the README said that the estimate is not charged. With overage on, `billing.totalEstimate` projects what this month's overage will cost. It leaves out `billing.minimum`, which applies to the whole usage invoice.
+  - The README and the documentation of `downloadUrl()` and `update()` said that an account without a plan could still list, read, delete and make objects private, and that only uploads, copies, temporary links, rules and upload tokens needed a plan. Every call needs one.
+  - The README and the documentation described API keys restricted to prefixes, which cannot be created. `listPage()`, `delete()`, `copy()`, `stats()`, `rules.set()`, `uploadTokens.create()`, `shares.list()`, `DeleteManyResult.failed` and `S3Credentials.access` no longer mention them. `PREFIX_NOT_ALLOWED` and `PREFIX_REQUIRED` stay in `BlobErrorCode`, and `PREFIX_NOT_ALLOWED` still refuses an upload whose prefix differs from the one its upload token fixes.
+
 ## 4.2.0
 
 ### Minor Changes

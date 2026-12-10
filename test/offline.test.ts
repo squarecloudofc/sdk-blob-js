@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { SquareCloudBlob, SquareCloudBlobError } from "../src/index.ts";
+import {
+	SquareCloudBlob,
+	SquareCloudBlobError,
+	type Stats,
+} from "../src/index.ts";
 
 // Offline checks against a stubbed fetch. Run with: pnpm test (no API key needed)
 
@@ -152,6 +156,17 @@ await assert.rejects(blob.rules.set([{ prefix: "a/" }]), (error) => {
 	return true;
 });
 assert.equal(calls.length, 1);
+
+// stats() passes `downloads` through as the service sends it (tsc checks the field names)
+const downloads: Stats["downloads"] = {
+	bytes: 1024,
+	count: 3,
+	limit_bytes: 2_000_000_000,
+	limit_count: 25_000,
+	resets_at: "2026-12-11T00:00:00.000Z",
+};
+stub(() => ok({ downloads }));
+assert.deepEqual((await blob.stats()).downloads, downloads);
 
 // Non-JSON error page: the SDK explains it, since the service sent no message
 globalThis.fetch = async () => new Response("<html>", { status: 403 });
@@ -373,13 +388,16 @@ assert.deepEqual(await blob.delete(["a"]), {
 	failed: [],
 });
 await assert.rejects(blob.delete("a"), { code: "OBJECT_NOT_FOUND" });
-// ...and a prefix refusal lands in `failed`, as in a real batch
-stub(() => [403, { status: "error", code: "PREFIX_NOT_ALLOWED" }]);
+// ...a storage failure or a lost race lands in `failed`, as in a real batch
+stub(() => [500, { status: "error", code: "DELETE_FAILED" }]);
 assert.deepEqual(await blob.delete(["a"]), {
 	deleted: [],
 	not_found: [],
-	failed: [{ id: "a", code: "PREFIX_NOT_ALLOWED" }],
+	failed: [{ id: "a", code: "DELETE_FAILED" }],
 });
+// ...and any other refusal still throws
+stub(() => [401, { status: "error", code: "PERMISSION_DENIED" }]);
+await assert.rejects(blob.delete(["a"]), { code: "PERMISSION_DENIED" });
 
 // list() follows the cursor
 stub(({ url }) =>

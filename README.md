@@ -18,7 +18,7 @@
 - Files above 90 MiB are uploaded in **parallel parts**, up to 10 GiB, and file paths are streamed from disk.
 - Every refusal from Blob Storage throws **one error type**, `SquareCloudBlobError`.
 
-[Documentation](https://docs.squarecloud.app/en/blob-reference/authentication) · [Releases](https://github.com/squarecloudofc/sdk-blob-js/releases)
+[Documentation](https://docs.squarecloud.app/en/sdks/blob/client) · [Releases](https://github.com/squarecloudofc/sdk-blob-js/releases)
 
 ## Installation
 
@@ -35,9 +35,9 @@ The SDK requires Node.js 20 or newer. To use `s3()`, also install `@aws-sdk/clie
 
 Create an API key in the [Square Cloud dashboard](https://squarecloud.app/account/security). Blob Storage reads two scopes. `blob:read` covers listing, object details, download links, stats, rules and the share list, and `blob:write` covers everything that writes. A key without the scope a call needs gets `403 MISSING_SCOPE`, and a key restricted to specific applications gets `403 RESOURCE_NOT_ALLOWED`.
 
-A key restricted to prefixes gets `403 PREFIX_NOT_ALLOWED` for any object outside them, and always from `stats()` and `rules.set()`. Uploading, copying, moving, creating temporary download links, saving rules and minting upload tokens need an active plan, and fail with `401 PERMISSION_DENIED` without one. Without an active plan, `update()` can still make objects private, and it reports `PERMISSION_DENIED` on each item for any other change.
+Blob Storage needs an active plan. Without one, every call fails with `401 PERMISSION_DENIED`, reads and deletes included, the S3 gateway refuses every operation, and the account's temporary and share links stop working. When an account has had no active plan for 30 days or more, its files are deleted, and deleted files cannot be recovered.
 
-Never ship the API key to a browser. Mint a short-lived **upload token** (`squp_...`) on your server instead. An upload token can only upload, and every other method fails with `403 UPLOAD_TOKEN_NOT_ALLOWED`. See [Uploading from the browser](#uploading-from-the-browser). Minting a token can fail with `403 PREFIX_NOT_ALLOWED` when a prefix-restricted key asks for a prefix outside its own, with `403 PERMISSION_DENIED` when the credential cannot mint tokens, and with `403 UPGRADE_REQUIRED` for an option your plan lacks.
+Never ship the API key to a browser. Mint a short-lived **upload token** (`squp_...`) on your server instead. An upload token can only upload, and every other method fails with `403 UPLOAD_TOKEN_NOT_ALLOWED`. See [Uploading from the browser](#uploading-from-the-browser). Minting a token can fail with `403 PERMISSION_DENIED` when the credential cannot mint tokens, and with `403 UPGRADE_REQUIRED` for an option your plan lacks.
 
 ## Quick start
 
@@ -106,7 +106,14 @@ const { id, url } = await blob.put("path/to/photo.png", {
 
 The other options are `disposition`, `auto_download`, `cache_control`, `metadata` and `checksum_sha256`. `metadata` needs a Pro or Enterprise plan and takes up to 5 keys. With `checksum_sha256`, a file that does not match fails with `CHECKSUM_MISMATCH`, and nothing is stored. When `private`, `expire` or `cache_control` is omitted, the [rule](#rules) for the prefix decides.
 
-A file must be at least 512 bytes. A file above exactly 90 MiB goes through a chunked upload automatically. The SDK sends it in 16 MiB parts, 6 at a time, up to 10 GiB, and a rule, an upload token's `max_size` or your storage quota can lower that limit. If the chunked upload fails, the parts in flight finish and the SDK aborts the upload. An account can have at most 32 chunked uploads open at once. A chunked upload does not check `checksum_sha256`.
+`cache_control` takes `"immutable"`, `"max-age=<seconds>"` from 60 to 31536000, or `"no-cache"` on Enterprise. Outside Enterprise, a `max-age` under 1 day is raised to 86400 seconds without an error. A public object without a setting of its own is cached for 1 year (`public, max-age=31536000`), and a name with a security hash is cached as immutable.
+
+> [!WARNING]
+> Overwriting a public object under the same name refreshes the CDN, but a browser that already downloaded the file can keep the old one for as long as its cache allows, which is **1 year by default**. For a file you replace in place, set a shorter `cache_control`, or upload with `security_hash: true` and store the new URL.
+
+An upload that does not fit your storage limit fails with `403 STORAGE_QUOTA_EXCEEDED`. The limit is the storage your plan includes, plus the overage cap when overage is on. Delete objects, or turn on overage in the dashboard. [`stats()`](#account-stats) reports both.
+
+A file must be at least 512 bytes. A file above exactly 90 MiB goes through a chunked upload automatically. The SDK sends it in 16 MiB parts, 6 at a time, up to 10 GiB, and a rule, an upload token's `max_size` or your storage limit can lower that size. If the chunked upload fails, the parts in flight finish and the SDK aborts the upload. An account can have at most 32 chunked uploads open at once. A chunked upload does not check `checksum_sha256`.
 
 A chunked upload respects `overwrite: false`. Right after it opens the upload, the SDK checks the name with `info()`, which costs one request from the account's [rate limit](#retries-timeouts-and-rate-limits). If the object exists, the SDK aborts the upload before sending any part and throws `409 OBJECT_ALREADY_EXISTS`. If `info()` gets a `429`, the SDK aborts the upload and throws that `429`, instead of sending parts that the service would refuse to complete. The service checks again when the upload completes, because the object may have appeared in the meantime. On that `409`, the SDK aborts the upload too, which frees its slot and discards the parts. The early check needs `blob:read`, and without it, or on any other `info()` failure, only the check at completion applies. There is no early check when the name cannot be taken, because `private: true` and `security_hash: true` add a random hash to it, and there is none with an upload token.
 
@@ -144,7 +151,7 @@ const { objects, folders, continuationToken } = await blob.listPage({
 });
 ```
 
-The filters are `prefix`, `delimiter: "/"`, which adds `folders`, `private`, and `limit`, from 1 to 1000 with a default of 1000. `listPage()` also takes `cursor`. Pass the previous page's `continuationToken`, which is absent on the last page. An API key restricted to several prefixes must pass one of them as `prefix`, or the listing fails with `400 PREFIX_REQUIRED`.
+The filters are `prefix`, `delimiter: "/"`, which adds `folders`, `private`, and `limit`, from 1 to 1000 with a default of 1000. `listPage()` also takes `cursor`. Pass the previous page's `continuationToken`, which is absent on the last page.
 
 ### Object details and download links
 
@@ -154,7 +161,7 @@ const info = await blob.info(id); // size, content type, headers, metadata, expi
 const { url, expires_at } = await blob.downloadUrl(id, { expires: 3600 });
 ```
 
-A public object returns its permanent URL on the global edge CDN, with `expires_at: null`. A private object, or a call with `disposition` or `filename`, returns a temporary link that lives `expires` seconds, from 60 to 86400 with a default of 3600. Creating a temporary link needs an active plan, and fails with `401 PERMISSION_DENIED` without one. A temporary link cannot be revoked on its own. It stops working early when the API key that created it is revoked, regenerated or expires, when the session that created it logs out, and when the object is overwritten, moved, deleted, or made public or private. For links that you can revoke one by one, protect with a password or cap by downloads, use [shares](#shares).
+A public object returns its permanent URL on the global edge CDN, with `expires_at: null`. A private object, or a call with `disposition` or `filename`, returns a temporary link that lives `expires` seconds, from 60 to 86400 with a default of 3600. A temporary link cannot be revoked on its own. It stops working early when the API key that created it is revoked, regenerated or expires, when the session that created it logs out, and when the object is overwritten, moved, deleted, or made public or private. For links that you can revoke one by one, protect with a password or cap by downloads, use [shares](#shares). Downloads through temporary and share links count toward the [daily download limit](#retries-timeouts-and-rate-limits), and public URLs do not.
 
 ### Updating objects
 
@@ -170,18 +177,18 @@ if (result.ok) {
 }
 ```
 
-`null` removes a setting. For `metadata`, `{ key: null }` removes one key, and `null` removes all of them. Making a private object public also needs `blob:read`.
+`null` removes a setting, except that `cache_control: null` returns a public object to the 1-year default. For `metadata`, `{ key: null }` removes one key, and `null` removes all of them. Making a private object public also needs `blob:read`.
 
 ### Copying, moving and renaming
 
 ```js
-await blob.copy(id, { name: "photo_copy", prefix: "backup" }); // counts toward your quota
+await blob.copy(id, { name: "photo_copy", prefix: "archive" }); // counts toward your quota
 await blob.move(id, { name: "renamed" }); // does not
 ```
 
 `name` has no extension, because the destination keeps the source's. The destination also takes `prefix`, `private`, `security_hash` and `expire`. Without `prefix`, the object lands at the root, not in the source's folder. Without `expire`, it keeps the source's expiration, and `null` removes it. Pass `{ overwrite: true }` to replace an existing object. `copy()` also takes `{ move: true }`, which is what `move()` sends.
 
-Copying needs `blob:read` on the source as well as `blob:write`, and fails with `403 MISSING_SCOPE` otherwise. A key restricted to prefixes needs both the source and the destination inside them, or it gets `403 PREFIX_NOT_ALLOWED`. The rules of the destination prefix, such as `extensions` and `max_size`, apply as they do to an upload.
+Copying needs `blob:read` on the source as well as `blob:write`, and fails with `403 MISSING_SCOPE` otherwise. A copy that does not fit your storage limit fails with `403 STORAGE_QUOTA_EXCEEDED`. The rules of the destination prefix, such as `extensions` and `max_size`, apply as they do to an upload.
 
 ### Deleting
 
@@ -193,7 +200,7 @@ await blob.delete(id); // throws OBJECT_NOT_FOUND if missing
 const { deleted, not_found, failed } = await blob.delete([id1, id2]); // up to 100
 ```
 
-An array never throws for a missing object. It reports the id in `not_found` instead.
+An array never throws for a missing object. It reports the id in `not_found` instead. An id in `failed` may still exist, so try it again. Its code is `OBJECT_BUSY` when another request was deleting or replacing the object at the same moment, and another code when storage failed. A single `delete(id)` reports both cases as `500 DELETE_FAILED`.
 
 ### Shares
 
@@ -211,11 +218,11 @@ await blob.shares.revoke(share.id);
 > [!WARNING]
 > If `share.object_is_public` is `true`, the link redirects to the object's permanent public URL, so the password, download cap and expiration **do not protect the file**. Make the object private first with `blob.update(id, { private: true })`.
 
-A share link stops working when its object is moved, deleted, overwritten, or made public or private. An account can have up to 1000 active share links.
+A share link stops working when its object is moved, deleted, overwritten, or made public or private. It also stops when the API key that created it is revoked, regenerated or expires, and when the session that created it logs out. An account can have up to 1000 active share links, and `list()` leaves out the ones that stopped working, which no longer count.
 
 ### Rules
 
-A rule sets defaults and limits for one prefix, with `private`, `expire`, `max_size`, `extensions`, `cache_control` and `delete_after_days`. `set()` replaces the whole list and returns it. Plans allow up to 5 rules, Pro allows 10 and Enterprise allows 20.
+A rule sets defaults and limits for one prefix, with `private`, `expire`, `max_size`, `extensions`, `cache_control` and `delete_after_days`. `set()` replaces the whole list and returns it. Pro allows up to 10 rules, Enterprise up to 20, and every other plan up to 5.
 
 ```js
 const rules = await blob.rules.get();
@@ -237,7 +244,7 @@ const s3 = await blob.s3();
 await s3.send(new ListObjectsV2Command({ Bucket: "public" }));
 ```
 
-The gateway has two buckets, `public` and `private`. To set up another client, call `blob.s3Credentials()`. It returns the key pair, the `endpoint`, which is `https://s3-blob.squarecloud.app`, the `region`, which is `auto`, the buckets, and what the pair can access. Configure the client with path-style addressing. The pair needs an API key, so an upload token gets `UPLOAD_TOKEN_NOT_ALLOWED`. The SDK fetches the pair once per client, and the pair stops working when the API key is revoked or regenerated. A `PutObject` of up to 100 MiB is stored as one object, so its `ETag` is the MD5 of the content.
+The gateway has two buckets, `public` and `private`. To set up another client, call `blob.s3Credentials()`. It returns the key pair, the `endpoint`, which is `https://s3-blob.squarecloud.app`, the `region`, which is `auto`, the buckets, and what the pair can access. Configure the client with path-style addressing. The pair needs an API key, so an upload token gets `UPLOAD_TOKEN_NOT_ALLOWED`. The SDK fetches the pair once per client, and the pair stops working when the API key is revoked or regenerated. A `PutObject` of up to 100 MiB is stored as one object, so its `ETag` is the MD5 of the content. `GetObject` counts toward the account's [daily download limit](#retries-timeouts-and-rate-limits), and past it the gateway answers `403 AccessDenied` until 00:00 UTC.
 
 ### Account stats
 
@@ -246,9 +253,22 @@ const stats = await blob.stats();
 
 console.log(stats.usage.objects); // total objects
 console.log(stats.usage.storage); // storage used, in bytes
+console.log(stats.overage.limit); // what uploads can reach, in bytes
+console.log(stats.downloads.bytes, stats.downloads.limit_bytes); // downloaded today, and the daily limit
 ```
 
-The service caches stats for up to 60 seconds. `billing` is only an estimate of the usage above your plan, and it is not charged. A key restricted to prefixes gets `403 PREFIX_NOT_ALLOWED`, because stats need a key for the whole account.
+Sizes are in bytes and prices in BRL. The service caches stats for up to 60 seconds.
+
+| Field | Contents |
+|---|---|
+| `usage` | `objects` and `storage`. |
+| `plan` | `included`, the storage your plan includes, and `legacy`, your previous quota (`included`, `until`) while it lasts, or `null`. |
+| `overage` | `enabled`, `cap`, `suspended`, `limit`, which is what uploads can reach, and `max_gb`, the highest cap your plan allows, where `0` means no overage and `null` means no ceiling. |
+| `billing` | `extraStorage`, `billable`, `storagePrice`, `objectsPrice`, `totalEstimate`, `pricePerGB`, `tierGB`, `tierPricePerGB` and `minimum`. |
+| `month` | `days`, `average_storage` and `daily`, one `{ day, storage, billable }` per day of this month so far, in UTC. |
+| `downloads` | Today's downloads against the [daily download limit](#retries-timeouts-and-rate-limits): `bytes`, `count`, `limit_bytes`, `limit_count` and `resets_at`, the next 00:00 UTC. |
+
+Overage lets your storage grow past what your plan includes, up to the cap, and bills the difference. You turn it on and off in the dashboard, not through the SDK. With overage on, `billing.totalEstimate` projects what this month's overage will cost. It leaves out `billing.minimum`, which applies to the whole usage invoice, and overage is billed on your plan's cycle.
 
 ## Errors
 
@@ -258,7 +278,7 @@ Every refusal from Blob Storage throws a `SquareCloudBlobError` with these field
 - `code` is the error code, such as `OBJECT_NOT_FOUND` or `RATE_LIMITED`, typed as `BlobErrorCode`.
 - `message` is the service's explanation. When the service sends none, it is the code.
 - `extra` holds any other fields of the error body, such as `prefix` on a rule error.
-- `isUpgradeRequired()` returns `true` for `UPGRADE_REQUIRED`, the code of every plan refusal. The message says which limit or feature your plan lacks.
+- `isUpgradeRequired()` returns `true` for `UPGRADE_REQUIRED`, the code of every plan refusal. The message says which limit or feature your plan lacks. An account without an active plan gets `401 PERMISSION_DENIED` instead, for which it returns `false`.
 
 ```js
 import { SquareCloudBlobError } from "@squarecloud/blob";
@@ -281,9 +301,9 @@ try {
 ## Retries, timeouts and rate limits
 
 - **Retries:** the SDK only retries what is safe to repeat. Network errors and `5xx` are retried on reads (list, info, download links, stats, rules, the share list and S3 credentials) and on chunked upload parts, because each part number can be sent again. A call is retried up to `maxRetries` times, 2 by default, with exponential backoff. The wait is `min(8 s, 500 ms·2ⁿ)`, and jitter keeps 50 to 100 % of it. The API sends no `Retry-After`. Every other call gets one attempt, including simple uploads, starting and completing a chunked upload, `update()`, `copy()`, `move()`, `delete()`, `rules.set()`, token and share creation, and share revocation. A `429` is never retried, and neither is any other `4xx`. The one exception is `TOO_MANY_CONCURRENT_CHUNKS` on a chunked part. The service refuses the part before reading it, so the SDK sends the part again within the same budget, and the refusal still counts toward the limit of 60 parts per 10 seconds. The SDK sends 6 parts at a time, which is the service's limit for parts in flight, so run one large upload at a time per account.
-- **Storage outages:** `503 STORAGE_UNAVAILABLE` means storage is briefly unreachable, and the service refuses object calls in windows of about 10 seconds. Reads and chunked parts retry it within `maxRetries`, which may not outlast the window, since the default 2 retries take under 2 seconds. Other calls get one attempt. When it still fails, try again after about 10 seconds. A chunked upload refused this way when it completes is aborted like any other failure, so run the whole `put()` again after about 10 seconds.
+- **Storage outages:** `503 STORAGE_UNAVAILABLE` means storage is briefly unreachable, and the service refuses object calls in windows of about 10 seconds. Reads and chunked parts retry it within `maxRetries`, which may not outlast the window, since the default 2 retries take under 2 seconds. Other calls get one attempt. When it still fails, try again after about 10 seconds. A chunked upload refused this way when it completes is aborted like any other failure, so run the whole `put()` again after about 10 seconds. A temporary link or an S3 `GetObject` also answers `503` when storage cannot read that one object at the moment or does not start sending it within 20 seconds. Try it again later.
 - **Timeouts:** there is no client timeout and no way to cancel a call. A request lasts as long as `fetch` waits.
-- **Rate limits:** every call with an API key also counts against the account-wide limit shared with `api.squarecloud.app`. That limit depends on the plan, from 5 calls a minute without a plan to 30 on the smallest paid plan. Going over it is `429 RATE_LIMITED` and blocks the account for 30 minutes. More than 30 failed credentials in a minute block the IP for 5 minutes with the same code, valid keys included. The old `RATE_LIMIT` code is no longer sent and stays in `BlobErrorCode` as deprecated. Chunked upload parts skip the account-wide limit. An upload token has its own limit of 60 requests a minute, and going over it blocks the token for 5 minutes. On top of that, each operation has its own limit per account, and going over it is `429 RATE_LIMITED` for one full window:
+- **Rate limits:** every call with an API key also counts against the account-wide limit shared with `api.squarecloud.app`. That limit depends on the plan, starting at 30 calls a minute on the smallest one. Going over it is `429 RATE_LIMITED` and blocks the account for 30 minutes. More than 30 failed credentials in a minute block the IP for 5 minutes with the same code, valid keys included. The old `RATE_LIMIT` code is no longer sent and stays in `BlobErrorCode` as deprecated. Chunked upload parts skip the account-wide limit. An upload token has its own limit of 60 requests a minute, and going over it blocks the token for 5 minutes. On top of that, each operation has its own limit per account, and going over it is `429 RATE_LIMITED` for one full window:
 
 | Operation | Limit |
 |---|---|
@@ -304,8 +324,9 @@ try {
 | S3 gateway transfers | About 64 downloads and 64 uploads at a time per server, or 256 each on Enterprise. Past that, `SlowDown`. |
 | Temporary download links (visitors) | 60/min per IP, and 300/min across all of an account's links (1200 on Enterprise). About 64 downloads at a time per server, or 256 on Enterprise. |
 | Share links (visitors) | 300/min per link to a public object, 60/min per link to a private one |
+| Daily downloads | Per UTC day, a number of downloads and an amount of data, which is a multiple of what the account stores. Both are larger on bigger plans, and `stats().downloads` reports them with today's use. S3 `GetObject` and temporary and share links count, and public URLs on the CDN never do. |
 
-A link past its limit answers a plain `429` page, not a JSON error.
+A link past its limit answers a plain `429` page, not a JSON error. Past the daily download limit, the S3 gateway answers `403 AccessDenied` and links answer `429` with `Retry-After`, the seconds until 00:00 UTC. The download that crosses the limit is still served, a refused download does not count, and bytes a download did not send are given back.
 
 ## Development
 

@@ -23,6 +23,11 @@ export type BlobErrorCode =
 	| "UPLOAD_TOKEN_NOT_ALLOWED"
 	| "UPLOAD_TOKEN_USED"
 	| "PREFIX_NOT_ALLOWED"
+	/**
+	 * 401 when the account has no active plan. Blob Storage refuses every call
+	 * then, reads and deletes included. It is also the 403 of
+	 * `uploadTokens.create()` when the credential cannot mint tokens.
+	 */
 	| "PERMISSION_DENIED"
 	| "ACCOUNT_BLOCKED"
 	/**
@@ -30,6 +35,11 @@ export type BlobErrorCode =
 	 * names the limit or feature and the plan that includes it.
 	 */
 	| "UPGRADE_REQUIRED"
+	/**
+	 * 403 when an upload or a copy does not fit your storage limit, which is the
+	 * storage your plan includes plus the overage cap when overage is on. Delete
+	 * objects, or turn on overage in the dashboard.
+	 */
 	| "STORAGE_QUOTA_EXCEEDED"
 	| "PRIVATE_STORAGE_UNAVAILABLE"
 	| "PUBLIC_STORAGE_UNAVAILABLE"
@@ -60,6 +70,12 @@ export type BlobErrorCode =
 	| "VISIBILITY_CHANGE_FAILED"
 	| "UPDATE_FAILED"
 	| "DELETE_FAILED"
+	/**
+	 * Reported in `failed` of a batch `delete()` when another request was
+	 * deleting or replacing the same object at that moment. The object may still
+	 * exist, so try that id again.
+	 */
+	| "OBJECT_BUSY"
 	| "TOO_MANY_OBJECTS"
 	| "SAME_OBJECT"
 	| "INVALID_DESTINATION"

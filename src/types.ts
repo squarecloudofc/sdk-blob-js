@@ -17,7 +17,16 @@ export type Duration = string;
 /**
  * How long browsers and the global edge CDN may cache an object. Pass
  * `"immutable"`, `"max-age=<seconds>"` with 60 to 31536000 seconds, or
- * `"no-cache"`, which needs an Enterprise plan.
+ * `"no-cache"`, which needs an Enterprise plan. Outside Enterprise, a `max-age`
+ * under 86400 seconds (1 day) is raised to 86400 without an error.
+ *
+ * @remarks
+ * A public object without a setting of its own is cached for 1 year
+ * (`public, max-age=31536000`). Overwriting a public object under the same
+ * name refreshes the CDN, but a browser that already downloaded the file can
+ * keep the old one for as long as its cache allows, which is 1 year by
+ * default. For a file you replace in place, set a shorter `max-age`, or upload
+ * with `security_hash: true` and store the new URL.
  */
 export type CacheControl = string;
 
@@ -79,8 +88,9 @@ export type PutOptions = {
 	auto_download?: boolean;
 	/**
 	 * How long browsers and the global edge CDN may cache the object. See
-	 * {@link CacheControl}. When omitted, the rule for the prefix decides, and a
-	 * name with a security hash is cached as immutable.
+	 * {@link CacheControl}. When omitted, the rule for the prefix decides.
+	 * Without a rule, a name with a security hash is cached as immutable, and
+	 * any other public object for 1 year.
 	 */
 	cache_control?: CacheControl;
 	/**
@@ -214,7 +224,11 @@ export type ObjectInfo = {
 	private: boolean;
 	/** The public URL, or `null` for a private object. */
 	url: string | null;
-	/** The Cache-Control header the object is served with, or `null` when none is set. */
+	/**
+	 * The Cache-Control header the object is served with, or `null` when none is
+	 * set. A public object without a setting of its own gets
+	 * `public, max-age=31536000` (1 year).
+	 */
 	cache_control: string | null;
 	/** The Content-Disposition header the object is served with, or `null` when none is set. */
 	content_disposition: string | null;
@@ -276,7 +290,10 @@ export type ObjectChanges = {
 	 * gives the object a new id.
 	 */
 	expire?: Duration | null;
-	/** A new Cache-Control setting, or `null` to remove it. */
+	/**
+	 * A new Cache-Control setting, or `null` to remove it. On a public object,
+	 * `null` returns it to the 1-year default instead.
+	 */
 	cache_control?: CacheControl | null;
 	/** A new disposition, or `null` to remove it. */
 	disposition?: Disposition | null;
@@ -327,9 +344,10 @@ export type DeleteManyResult = {
 	/** The ids that did not exist. */
 	not_found: string[];
 	/**
-	 * The ids that could not be deleted, each with its code. `PREFIX_NOT_ALLOWED`
-	 * means the API key cannot reach that prefix. Any other code means storage
-	 * failed and the object may still exist, so try those ids again.
+	 * The ids that could not be deleted, each with its code. `OBJECT_BUSY` means
+	 * another request was deleting or replacing that object at the same moment,
+	 * and any other code means storage failed. Either way the object may still
+	 * exist, so try those ids again.
 	 */
 	failed: { id: string; code: BlobErrorCode }[];
 };
@@ -378,31 +396,135 @@ export type CopyResult = {
 };
 
 /**
- * The storage usage of the account, from {@link SquareCloudBlob.stats}. Sizes are
- * in bytes.
+ * The storage usage and today's downloads of the account, from
+ * {@link SquareCloudBlob.stats}. Sizes are in bytes and prices are in BRL.
  */
 export type Stats = {
 	/** How many objects you store, and how many bytes they take. */
 	usage: { objects: number; storage: number };
-	/** How many bytes of storage your plan includes. */
-	plan: { included: number };
-	/** An estimate of what the storage above your plan would cost. It is not charged. */
+	/** The storage your plan includes. */
+	plan: {
+		/**
+		 * How many bytes of storage your plan includes right now. While `legacy`
+		 * lasts, it is the larger of your plan's quota and the previous quota.
+		 */
+		included: number;
+		/**
+		 * The quota your plan had before the included storage changed, while it
+		 * lasts, or `null` when there is none.
+		 */
+		legacy: {
+			/** The previous quota, in bytes. */
+			included: number;
+			/** When the previous quota ends, as an ISO 8601 date, or `null` when it never ends. */
+			until: string | null;
+		} | null;
+	};
+	/**
+	 * Overage, which lets your storage grow past what your plan includes and
+	 * bills the difference. You turn it on and off in the dashboard.
+	 */
+	overage: {
+		/** Whether overage is on. */
+		enabled: boolean;
+		/** How many bytes overage may add above the included storage. It is 0 when overage is off. */
+		cap: number;
+		/**
+		 * `true` while overage is paused because an overage invoice is unpaid.
+		 * Uploads then stop at the included storage until it is paid.
+		 */
+		suspended: boolean;
+		/**
+		 * How many bytes your storage can reach through uploads. It is the
+		 * included storage, plus `cap` while overage is on and not paused. An
+		 * upload past it fails with 403 `STORAGE_QUOTA_EXCEEDED`.
+		 */
+		limit: number;
+		/**
+		 * The largest `cap` your plan allows, in GB of 1,000,000,000 bytes. It is
+		 * 0 when your plan has no overage, and `null` when there is no ceiling.
+		 */
+		max_gb: number | null;
+	};
+	/**
+	 * What this month's overage is projected to cost. Overage is billed on your
+	 * plan's cycle, so the invoice can differ from this projection.
+	 */
 	billing: {
-		/** The bytes stored above what your plan includes. */
+		/** The bytes stored above the included storage right now. */
 		extraStorage: number;
-		/** The estimated price of `extraStorage`. */
+		/**
+		 * The month's projected average of billable bytes. It counts the days so
+		 * far, then today's billable bytes for each day left in the month.
+		 */
+		billable: number;
+		/** The price of `billable`, before the invoice minimum. */
 		storagePrice: number;
-		/** The estimated price for the number of objects, which is 0 because objects are not priced. */
+		/** The price for the number of objects, which is always 0 because objects are not priced. */
 		objectsPrice: number;
-		/** The sum of the estimated prices. */
+		/**
+		 * The Blob Storage part of this month's projected overage cost, the same
+		 * as `storagePrice`. It is 0 when nothing is billable, and it leaves out
+		 * `minimum`, which applies to the whole usage invoice.
+		 */
 		totalEstimate: number;
+		/** The overage price per GB a month. */
+		pricePerGB: number;
+		/** How many GB a month are billed at `pricePerGB` before `tierPricePerGB` applies. */
+		tierGB: number;
+		/** The price per GB a month past `tierGB`. */
+		tierPricePerGB: number;
+		/**
+		 * The minimum of a usage invoice. It applies to the invoice's total, which
+		 * covers Blob Storage and AI Gateway usage together.
+		 */
+		minimum: number;
 	};
 	/**
 	 * This month so far, in UTC. `days` counts the days that have started, today
 	 * included, and `average_storage` is the average number of bytes stored per
 	 * day over them.
 	 */
-	month: { days: number; average_storage: number };
+	month: {
+		days: number;
+		average_storage: number;
+		/** One entry per day of this month so far, today included. */
+		daily: {
+			/** The day, as `YYYY-MM-DD`. */
+			day: string;
+			/** The bytes stored that day. */
+			storage: number;
+			/** The bytes billed that day, which are those above the included storage, up to the overage cap. */
+			billable: number;
+		}[];
+	};
+	/**
+	 * Today's downloads against the account's daily download limit, per UTC day.
+	 * They are the S3 gateway's `GetObject` calls and the downloads of temporary
+	 * and share links. Public URLs on the CDN never count.
+	 *
+	 * @remarks
+	 * Past either limit, the S3 gateway answers `403 AccessDenied` and links
+	 * answer `429` with `Retry-After` until `resets_at`. The download that
+	 * crosses a limit is still served, so `bytes` can end above `limit_bytes`. A
+	 * refused download does not count, and bytes a download did not send, such
+	 * as when the client stops early, are given back.
+	 */
+	downloads: {
+		/** The bytes downloaded today. A range counts its own length. */
+		bytes: number;
+		/** How many downloads were made today. */
+		count: number;
+		/**
+		 * The bytes the account can download a day. It is a multiple of what the
+		 * account stores, larger on bigger plans, so uploading raises it.
+		 */
+		limit_bytes: number;
+		/** How many downloads the account can make a day, which depends on the plan. */
+		limit_count: number;
+		/** When the limits reset, at the next 00:00 UTC, as an ISO 8601 date. */
+		resets_at: string;
+	};
 };
 
 /** A rule for one prefix, for {@link SquareCloudBlob.rules}. */
@@ -565,8 +687,8 @@ export type S3Credentials = {
 	/** The buckets, `public` and `private`. */
 	buckets: string[];
 	/**
-	 * What the key pair can read and write. `true` means the whole account,
-	 * `false` means nothing, and a list of prefixes means only those prefixes.
+	 * What the key pair can read and write. `true` means the whole account, and
+	 * `false` means nothing.
 	 */
 	access: { read: boolean | string[]; write: boolean | string[] };
 	/**
