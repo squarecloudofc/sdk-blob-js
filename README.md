@@ -1,10 +1,10 @@
-<div align="center">
-  <img alt="Square Cloud Banner" src="https://cdn.squarecloud.app/png/github-readme.png">
-</div>
+<p align="center">
+  <a href="https://squarecloud.app/en/blob"><img alt="Square Cloud Blob Storage SDK for JavaScript" src="https://cdn.squarecloud.app/png/github/cover/sdk-blob.png" width="100%"></a>
+</p>
 
-<h1 align="center">@squarecloud/blob</h1>
+<h1 align="center">Square Cloud Blob Storage SDK for JavaScript</h1>
 
-<p align="center">The official JavaScript SDK for the <a href="https://squarecloud.app" target="_blank">Square Cloud</a> Blob Storage.</p>
+<p align="center"><code>@squarecloud/blob</code> is the official client for <a href="https://squarecloud.app/en/blob">Square Cloud Blob Storage</a>, an S3-compatible object storage. Upload, list, share and delete files from Node.js and the browser, in JavaScript or TypeScript.</p>
 
 <div align="center">
   <a href="https://www.npmjs.com/package/@squarecloud/blob"><img alt="npm Version" src="https://img.shields.io/npm/v/@squarecloud/blob"></a>
@@ -18,9 +18,28 @@
 - Files above 90 MiB are uploaded in **parallel parts**, up to 10 GiB, and file paths are streamed from disk.
 - Every refusal from Blob Storage throws **one error type**, `SquareCloudBlobError`.
 
+<table>
+<tr>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/cloud-dark.png"><img alt="A cloud that takes an upload" src="https://cdn.squarecloud.app/png/github/tile/cloud-light.png" width="100%"></picture><br><b>Upload</b><br>From Node.js and from the browser.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/parts-dark.png"><img alt="The parts of a large file" src="https://cdn.squarecloud.app/png/github/tile/parts-light.png" width="100%"></picture><br><b>Large files</b><br>Parallel parts, up to 10 GiB.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/linkReady-dark.png"><img alt="A link" src="https://cdn.squarecloud.app/png/github/tile/linkReady-light.png" width="100%"></picture><br><b>Share</b><br>Public addresses and links that expire.</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/rules-dark.png"><img alt="A folder and what its rules keep" src="https://cdn.squarecloud.app/png/github/tile/rules-light.png" width="100%"></picture><br><b>Rules</b><br>Files that expire on their own.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/s3-dark.png"><img alt="A terminal with an S3 client" src="https://cdn.squarecloud.app/png/github/tile/s3-light.png" width="100%"></picture><br><b>S3 gateway</b><br>Works with the tools you already use.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/network-dark.png"><img alt="A world map" src="https://cdn.squarecloud.app/png/github/tile/network-light.png" width="100%"></picture><br><b>On a global CDN</b><br>Close to every visitor, with no egress fees.</td>
+</tr>
+</table>
+
 [Documentation](https://docs.squarecloud.app/en/sdks/blob/client) · [Releases](https://github.com/squarecloudofc/sdk-blob-js/releases)
 
+To manage applications and databases, use the Square Cloud API SDKs: [JavaScript and TypeScript](https://github.com/squarecloudofc/sdk-api-js) · [Python](https://github.com/squarecloudofc/sdk-api-py) · [Go](https://github.com/squarecloudofc/sdk-api-go). From the terminal, the [CLI](https://github.com/squarecloudofc/cli) has `squarecloud blob`. To serve your files on your own domain, see [Blob Proxy](https://github.com/squarecloud-education/blobproxy-web).
+
+**On this page:** [Installation](#installation) · [API key](#api-key) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Usage](#usage) · [Errors](#errors) · [Retries, timeouts and rate limits](#retries-timeouts-and-rate-limits) · [Development](#development)
+
 ## Installation
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/install-dark.png"><img alt="One command installs the SDK" src="https://cdn.squarecloud.app/png/github/band/install-light.png" width="100%"></picture></p>
 
 ```bash
 npm install @squarecloud/blob
@@ -33,6 +52,8 @@ The SDK requires Node.js 20 or newer. To use `s3()`, also install `@aws-sdk/clie
 
 ## API key
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/key-dark.png"><img alt="An API key, its scopes and what it can reach" src="https://cdn.squarecloud.app/png/github/band/key-light.png" width="100%"></picture></p>
+
 Create an API key in the [Square Cloud dashboard](https://squarecloud.app/account/security). Blob Storage reads two scopes. `blob:read` covers listing, object details, download links, stats, rules and the share list, and `blob:write` covers everything that writes. A key without the scope a call needs gets `403 MISSING_SCOPE`, and a key restricted to specific applications gets `403 RESOURCE_NOT_ALLOWED`.
 
 Blob Storage needs an active plan. Without one, every call fails with `401 PERMISSION_DENIED`, reads and deletes included, the S3 gateway refuses every operation, and the account's temporary and share links stop working. When an account has had no active plan for 30 days or more, its files are deleted, and deleted files cannot be recovered.
@@ -40,6 +61,8 @@ Blob Storage needs an active plan. Without one, every call fails with `401 PERMI
 Never ship the API key to a browser. Mint a short-lived **upload token** (`squp_...`) on your server instead. An upload token can only upload, and every other method fails with `403 UPLOAD_TOKEN_NOT_ALLOWED`. See [Uploading from the browser](#uploading-from-the-browser). Minting a token can fail with `403 PERMISSION_DENIED` when the credential cannot mint tokens, and with `403 UPGRADE_REQUIRED` for an option your plan lacks.
 
 ## Quick start
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/blobquick-dark.png"><img alt="Your code uploads a file and gets its address" src="https://cdn.squarecloud.app/png/github/band/blobquick-light.png" width="100%"></picture></p>
 
 ```js
 import { SquareCloudBlob } from "@squarecloud/blob";
@@ -91,6 +114,8 @@ An object's `id`, such as `pub/<owner>/avatars/photo.png`, is opaque. Store it a
 
 ### Uploading
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/blobparts-dark.png"><img alt="A large file goes up in parallel parts" src="https://cdn.squarecloud.app/png/github/band/blobparts-light.png" width="100%"></picture></p>
+
 ```js
 const { id, url } = await blob.put("path/to/photo.png", {
   name: "photo", // without extension: ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$
@@ -119,6 +144,8 @@ A chunked upload respects `overwrite: false`. Right after it opens the upload, t
 
 ### Uploading from the browser
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/browser-dark.png"><img alt="The browser uploads with a short-lived token" src="https://cdn.squarecloud.app/png/github/band/browser-light.png" width="100%"></picture></p>
+
 Mint a token on your server and upload with it in the browser, so the API key never leaves your server.
 
 ```js
@@ -138,6 +165,8 @@ const { url } = await upload.put(input.files[0], { name: "avatar" });
 The token fixes every option it was minted with. It alone decides whether its upload can replace an object, and only a token with a fixed `name` and `security_hash: false` can, so `overwrite` has no effect with a token. A token lives `expires_in` seconds, from 60 to 3600 with a default of 900, and allows `max_uses` uploads, from 1 to 100 with a default of 1. After its last use it fails with `UPLOAD_TOKEN_USED`. Chunked uploads work with a token too. Revoking or regenerating the API key that minted a token stops the token.
 
 ### Listing
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/listing-dark.png"><img alt="The files of a folder, page by page" src="https://cdn.squarecloud.app/png/github/band/listing-light.png" width="100%"></picture></p>
 
 ```js
 // Every object, following the cursor (the order is not guaranteed)
@@ -181,6 +210,8 @@ if (result.ok) {
 
 ### Copying, moving and renaming
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/moving-dark.png"><img alt="A file moves from one folder to another" src="https://cdn.squarecloud.app/png/github/band/moving-light.png" width="100%"></picture></p>
+
 ```js
 await blob.copy(id, { name: "photo_copy", prefix: "archive" }); // counts toward your quota
 await blob.move(id, { name: "renamed" }); // does not
@@ -204,6 +235,8 @@ An array never throws for a missing object. It reports the id in `not_found` ins
 
 ### Shares
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/shares-dark.png"><img alt="A link with a deadline for the person you choose" src="https://cdn.squarecloud.app/png/github/band/shares-light.png" width="100%"></picture></p>
+
 ```js
 const share = await blob.shares.create(id, {
   expires_in: 86400, // seconds, from 60 to 2592000 (default 86400)
@@ -222,6 +255,8 @@ A share link stops working when its object is moved, deleted, overwritten, or ma
 
 ### Rules
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/rules-dark.png"><img alt="A rule removes old files on its own" src="https://cdn.squarecloud.app/png/github/band/rules-light.png" width="100%"></picture></p>
+
 A rule sets defaults and limits for one prefix, with `private`, `expire`, `max_size`, `extensions`, `cache_control` and `delete_after_days`. `set()` replaces the whole list and returns it. Pro allows up to 10 rules, Enterprise up to 20, and every other plan up to 5.
 
 ```js
@@ -235,6 +270,8 @@ await blob.rules.set([
 
 ### S3
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/s3-dark.png"><img alt="Your S3 client talks to Blob Storage" src="https://cdn.squarecloud.app/png/github/band/s3-light.png" width="100%"></picture></p>
+
 The S3-compatible gateway works with any S3 client. With `@aws-sdk/client-s3` installed, `blob.s3()` returns a ready client. Use it on a server only, because the S3 key pair comes from an API key, which never goes to a browser.
 
 ```js
@@ -247,6 +284,8 @@ await s3.send(new ListObjectsV2Command({ Bucket: "public" }));
 The gateway has two buckets, `public` and `private`. To set up another client, call `blob.s3Credentials()`. It returns the key pair, the `endpoint`, which is `https://s3-blob.squarecloud.app`, the `region`, which is `auto`, the buckets, and what the pair can access. Configure the client with path-style addressing. The pair needs an API key, so an upload token gets `UPLOAD_TOKEN_NOT_ALLOWED`. The SDK fetches the pair once per client, and the pair stops working when the API key is revoked or regenerated. A `PutObject` of up to 100 MiB is stored as one object, so its `ETag` is the MD5 of the content. `GetObject` counts toward the account's [daily download limit](#retries-timeouts-and-rate-limits), and past it the gateway answers `403 AccessDenied` until 00:00 UTC.
 
 ### Account stats
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/stats-dark.png"><img alt="What your account stores" src="https://cdn.squarecloud.app/png/github/band/stats-light.png" width="100%"></picture></p>
 
 ```js
 const stats = await blob.stats();
@@ -271,6 +310,8 @@ Sizes are in bytes and prices in BRL. The service caches stats for up to 60 seco
 Overage lets your storage grow past what your plan includes, up to the cap, and bills the difference. You turn it on and off in the dashboard, not through the SDK. With overage on, `billing.totalEstimate` projects what this month's overage will cost. It leaves out `billing.minimum`, which applies to the whole usage invoice, and overage is billed on your plan's cycle.
 
 ## Errors
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/errors-dark.png"><img alt="One error type, with its code and message" src="https://cdn.squarecloud.app/png/github/band/errors-light.png" width="100%"></picture></p>
 
 Every refusal from Blob Storage throws a `SquareCloudBlobError` with these fields:
 
@@ -299,6 +340,8 @@ try {
 - A batch `update()` or `delete()` reports per-object failures in its result instead of throwing.
 
 ## Retries, timeouts and rate limits
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/retries-dark.png"><img alt="A call that waits, tries again and works" src="https://cdn.squarecloud.app/png/github/band/retries-light.png" width="100%"></picture></p>
 
 - **Retries:** the SDK only retries what is safe to repeat. Network errors and `5xx` are retried on reads (list, info, download links, stats, rules, the share list and S3 credentials) and on chunked upload parts, because each part number can be sent again. A call is retried up to `maxRetries` times, 2 by default, with exponential backoff. The wait is `min(8 s, 500 ms·2ⁿ)`, and jitter keeps 50 to 100 % of it. The API sends no `Retry-After`. Every other call gets one attempt, including simple uploads, starting and completing a chunked upload, `update()`, `copy()`, `move()`, `delete()`, `rules.set()`, token and share creation, and share revocation. A `429` is never retried, and neither is any other `4xx`. The one exception is `TOO_MANY_CONCURRENT_CHUNKS` on a chunked part. The service refuses the part before reading it, so the SDK sends the part again within the same budget, and the refusal still counts toward the limit of 60 parts per 10 seconds. The SDK sends 6 parts at a time, which is the service's limit for parts in flight, so run one large upload at a time per account.
 - **Storage outages:** `503 STORAGE_UNAVAILABLE` means storage is briefly unreachable, and the service refuses object calls in windows of about 10 seconds. Reads and chunked parts retry it within `maxRetries`, which may not outlast the window, since the default 2 retries take under 2 seconds. Other calls get one attempt. When it still fails, try again after about 10 seconds. A chunked upload refused this way when it completes is aborted like any other failure, so run the whole `put()` again after about 10 seconds. A temporary link or an S3 `GetObject` also answers `503` when storage cannot read that one object at the moment or does not start sending it within 20 seconds. Try it again later.
@@ -362,3 +405,7 @@ Contributors:
 
 - João Otávio Stivi ([@JoaoOtavioS](https://github.com/JoaoOtavioS))
 - João Gabriel Tonaco ([@joaotonaco](https://github.com/joaotonaco))
+
+<p align="center">
+  <a href="https://squarecloud.app/en/signup"><img alt="Square Cloud: all-in-one cloud hosting. Applications, databases, storage, network and AI in one place" src="https://cdn.squarecloud.app/png/github/cover/footer-en.png" width="100%"></a>
+</p>
