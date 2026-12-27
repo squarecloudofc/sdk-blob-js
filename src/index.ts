@@ -197,9 +197,9 @@ export class SquareCloudBlob {
 					extra,
 				);
 				// A 429 is never retried, because RATE_LIMITED can be a 30-minute account
-				// block. The exception is TOO_MANY_CONCURRENT_CHUNKS, a slot refusal sent
-				// before the part is read. It happens, for example, when a part is resent
-				// after a network error while the server still holds its slot.
+				// block. The exception is TOO_MANY_CONCURRENT_CHUNKS, which stores nothing.
+				// It happens, for example, when a part is resent after a network error
+				// while the server still stores the first copy.
 				// ponytail: shares the maxRetries budget; a dedicated one if parallel large uploads matter
 				const busy = code === "TOO_MANY_CONCURRENT_CHUNKS";
 				if (
@@ -261,8 +261,9 @@ export class SquareCloudBlob {
 	 * request from your account's rate limit and needs the `blob:read` scope. If
 	 * the check gets a 429, the SDK aborts the upload and throws that error. When
 	 * the check cannot run, the service still refuses a taken name when the
-	 * upload completes, and the SDK aborts the upload. With an upload token, `overwrite` has no effect,
-	 * because the token decides whether its upload can replace an object.
+	 * upload completes, and the SDK aborts the upload. With an upload token,
+	 * `overwrite` has no effect, because the token decides whether its upload can
+	 * replace an object.
 	 *
 	 * @example
 	 * ```js
@@ -492,7 +493,13 @@ export class SquareCloudBlob {
 	 *
 	 * @remarks
 	 * A failure on one object does not throw. Its result has `ok: false` and a
-	 * `code`. Making a private object public also needs the `blob:read` scope.
+	 * `code`. The code is `OBJECT_BUSY` when another request was changing that
+	 * object at the same moment, so try its id again. Making a private object
+	 * public also needs the `blob:read` scope.
+	 *
+	 * The CDN usually drops an object made private within about 60 seconds. A copy
+	 * that was opened with query parameters may stay on the CDN until its cache
+	 * time ends.
 	 *
 	 * @example
 	 * ```js
@@ -520,6 +527,11 @@ export class SquareCloudBlob {
 	 * @throws {SquareCloudBlobError} 500 `DELETE_FAILED` when storage failed, or
 	 * when another request was deleting or replacing the object at the same
 	 * moment. The object may still exist, so try again.
+	 *
+	 * @remarks
+	 * The CDN usually drops a deleted public object within about 60 seconds. A copy
+	 * that was opened with query parameters may stay on the CDN until its cache
+	 * time ends.
 	 */
 	delete(id: string): Promise<void>;
 	/**
@@ -577,6 +589,8 @@ export class SquareCloudBlob {
 	 *
 	 * @throws {SquareCloudBlobError} 409 `OBJECT_ALREADY_EXISTS` when the
 	 * destination is taken. Pass `overwrite: true` to replace it.
+	 * @throws {SquareCloudBlobError} 409 `OBJECT_BUSY` when another request is
+	 * changing the object at the same moment. Try again.
 	 * @throws {SquareCloudBlobError} 404 `OBJECT_NOT_FOUND` when the source does
 	 * not exist, and 400 `SAME_OBJECT` when the destination is the source.
 	 * @throws {SquareCloudBlobError} 403 `MISSING_SCOPE` when the API key lacks
@@ -742,6 +756,8 @@ export class SquareCloudBlob {
 		 * not exist.
 		 * @throws {SquareCloudBlobError} 403 `UPGRADE_REQUIRED` for a password below
 		 * Pro, and 401 `PERMISSION_DENIED` when the account has no active plan.
+		 * @throws {SquareCloudBlobError} 403 `MISSING_SCOPE` when the API key lacks
+		 * `blob:read`, which a share needs on top of `blob:write`.
 		 * @throws {SquareCloudBlobError} 409 `TOO_MANY_SHARES` past 1000 active
 		 * links. Revoke some first.
 		 *

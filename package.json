@@ -1,8 +1,8 @@
 {
 	"name": "@squarecloud/blob",
 	"private": false,
-	"version": "4.3.0",
-	"description": "Official Square Cloud Blob SDK for Node.js and browsers",
+	"version": "4.3.1",
+	"description": "Official Square Cloud Blob Storage SDK for JavaScript and TypeScript: S3-compatible object storage, large uploads, private files and share links.",
 	"type": "module",
 	"main": "lib/index.cjs",
 	"types": "lib/index.d.cts",
@@ -25,7 +25,7 @@
 		"CHANGELOG.md"
 	],
 	"sideEffects": false,
-	"packageManager": "pnpm@12.28.0",
+	"packageManager": "pnpm@12.31.0",
 	"scripts": {
 		"release": "pnpm build && changeset publish",
 		"build": "tsdown -f cjs -f esm -d lib",
@@ -45,23 +45,32 @@
 		}
 	},
 	"devDependencies": {
-		"@aws-sdk/client-s3": "^3.1187.0",
-		"@biomejs/biome": "^2.6.10",
-		"@changesets/cli": "^3.1.0",
-		"@types/node": "^26.6.11",
+		"@aws-sdk/client-s3": "^3.1197.0",
+		"@biomejs/biome": "^2.6.12",
+		"@changesets/cli": "^3.2.0",
+		"@types/node": "^26.6.12",
 		"esbuild": "^0.28.2",
-		"tsdown": "^0.23.9",
-		"typescript": "^7.0.2"
+		"tsdown": "^0.23.13",
+		"typescript": "^7.1.2"
 	},
 	"keywords": [
 		"squarecloud",
-		"square",
-		"cloud",
+		"square cloud",
+		"blob storage",
+		"object storage",
+		"cloud storage",
+		"s3",
+		"s3-compatible",
+		"file upload",
+		"multipart upload",
+		"file hosting",
+		"cdn",
 		"sdk",
-		"blob",
-		"api",
-		"storage",
-		"s3"
+		"api client",
+		"javascript",
+		"typescript",
+		"nodejs",
+		"browser"
 	],
 	"author": {
 		"name": "Square Cloud",

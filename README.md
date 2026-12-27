@@ -54,7 +54,7 @@ The SDK requires Node.js 20 or newer. To use `s3()`, also install `@aws-sdk/clie
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/key-dark.png"><img alt="An API key, its scopes and what it can reach" src="https://cdn.squarecloud.app/png/github/band/key-light.png" width="100%"></picture></p>
 
-Create an API key in the [Square Cloud dashboard](https://squarecloud.app/account/security). Blob Storage reads two scopes. `blob:read` covers listing, object details, download links, stats, rules and the share list, and `blob:write` covers everything that writes. A key without the scope a call needs gets `403 MISSING_SCOPE`, and a key restricted to specific applications gets `403 RESOURCE_NOT_ALLOWED`.
+Create an API key in the [Square Cloud dashboard](https://squarecloud.app/account/security). Blob Storage reads two scopes. `blob:read` covers listing, object details, download links, stats, rules and the share list, and `blob:write` covers everything that writes. Copying, moving, sharing and making a private object public need both, and `s3Credentials()` takes either. A key without the scope a call needs gets `403 MISSING_SCOPE`, and a key restricted to specific applications gets `403 RESOURCE_NOT_ALLOWED`.
 
 Blob Storage needs an active plan. Without one, every call fails with `401 PERMISSION_DENIED`, reads and deletes included, the S3 gateway refuses every operation, and the account's temporary and share links stop working. When an account has had no active plan for 30 days or more, its files are deleted, and deleted files cannot be recovered.
 
@@ -140,7 +140,7 @@ An upload that does not fit your storage limit fails with `403 STORAGE_QUOTA_EXC
 
 A file must be at least 512 bytes. A file above exactly 90 MiB goes through a chunked upload automatically. The SDK sends it in 16 MiB parts, 6 at a time, up to 10 GiB, and a rule, an upload token's `max_size` or your storage limit can lower that size. If the chunked upload fails, the parts in flight finish and the SDK aborts the upload. An account can have at most 32 chunked uploads open at once. A chunked upload does not check `checksum_sha256`.
 
-A chunked upload respects `overwrite: false`. Right after it opens the upload, the SDK checks the name with `info()`, which costs one request from the account's [rate limit](#retries-timeouts-and-rate-limits). If the object exists, the SDK aborts the upload before sending any part and throws `409 OBJECT_ALREADY_EXISTS`. If `info()` gets a `429`, the SDK aborts the upload and throws that `429`, instead of sending parts that the service would refuse to complete. The service checks again when the upload completes, because the object may have appeared in the meantime. On that `409`, the SDK aborts the upload too, which frees its slot and discards the parts. The early check needs `blob:read`, and without it, or on any other `info()` failure, only the check at completion applies. There is no early check when the name cannot be taken, because `private: true` and `security_hash: true` add a random hash to it, and there is none with an upload token.
+A chunked upload respects `overwrite: false`. The SDK checks the name with `info()` before it sends any part, which costs one request from the account's [rate limit](#retries-timeouts-and-rate-limits). If the object exists, the SDK aborts the upload and throws `409 OBJECT_ALREADY_EXISTS`. A `429` from `info()` aborts it too, because the service would refuse to complete it. The service checks the name again on completion, and on that `409` the SDK aborts the upload, which frees its slot and discards the parts. Without `blob:read`, or on any other `info()` failure, only the check on completion applies. There is no early check with an upload token, nor with `private: true` or `security_hash: true`, because their random hash keeps the name from being taken.
 
 ### Uploading from the browser
 
@@ -206,7 +206,7 @@ if (result.ok) {
 }
 ```
 
-`null` removes a setting, except that `cache_control: null` returns a public object to the 1-year default. For `metadata`, `{ key: null }` removes one key, and `null` removes all of them. Making a private object public also needs `blob:read`.
+`null` removes a setting, except that `cache_control: null` returns a public object to the 1-year default. For `metadata`, `{ key: null }` removes one key, and `null` removes all of them. An item with the code `OBJECT_BUSY` was being changed by another request at the same moment, so try it again.
 
 ### Copying, moving and renaming
 
@@ -219,7 +219,7 @@ await blob.move(id, { name: "renamed" }); // does not
 
 `name` has no extension, because the destination keeps the source's. The destination also takes `prefix`, `private`, `security_hash` and `expire`. Without `prefix`, the object lands at the root, not in the source's folder. Without `expire`, it keeps the source's expiration, and `null` removes it. Pass `{ overwrite: true }` to replace an existing object. `copy()` also takes `{ move: true }`, which is what `move()` sends.
 
-Copying needs `blob:read` on the source as well as `blob:write`, and fails with `403 MISSING_SCOPE` otherwise. A copy that does not fit your storage limit fails with `403 STORAGE_QUOTA_EXCEEDED`. The rules of the destination prefix, such as `extensions` and `max_size`, apply as they do to an upload.
+A copy that does not fit your storage limit fails with `403 STORAGE_QUOTA_EXCEEDED`. A copy or a move fails with `409 OBJECT_BUSY` when another request is changing the object at the same moment, so try it again. The rules of the destination prefix, such as `extensions` and `max_size`, apply as they do to an upload.
 
 ### Deleting
 
@@ -232,6 +232,8 @@ const { deleted, not_found, failed } = await blob.delete([id1, id2]); // up to 1
 ```
 
 An array never throws for a missing object. It reports the id in `not_found` instead. An id in `failed` may still exist, so try it again. Its code is `OBJECT_BUSY` when another request was deleting or replacing the object at the same moment, and another code when storage failed. A single `delete(id)` reports both cases as `500 DELETE_FAILED`.
+
+When you delete, overwrite or make private a public object, the CDN usually drops the old content within about 60 seconds. A copy that was opened with query parameters, such as `?v=2`, may stay on the CDN until its cache time ends, which is 1 year by default.
 
 ### Shares
 
@@ -343,14 +345,14 @@ try {
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/retries-dark.png"><img alt="A call that waits, tries again and works" src="https://cdn.squarecloud.app/png/github/band/retries-light.png" width="100%"></picture></p>
 
-- **Retries:** the SDK only retries what is safe to repeat. Network errors and `5xx` are retried on reads (list, info, download links, stats, rules, the share list and S3 credentials) and on chunked upload parts, because each part number can be sent again. A call is retried up to `maxRetries` times, 2 by default, with exponential backoff. The wait is `min(8 s, 500 ms·2ⁿ)`, and jitter keeps 50 to 100 % of it. The API sends no `Retry-After`. Every other call gets one attempt, including simple uploads, starting and completing a chunked upload, `update()`, `copy()`, `move()`, `delete()`, `rules.set()`, token and share creation, and share revocation. A `429` is never retried, and neither is any other `4xx`. The one exception is `TOO_MANY_CONCURRENT_CHUNKS` on a chunked part. The service refuses the part before reading it, so the SDK sends the part again within the same budget, and the refusal still counts toward the limit of 60 parts per 10 seconds. The SDK sends 6 parts at a time, which is the service's limit for parts in flight, so run one large upload at a time per account.
+- **Retries:** the SDK only retries what is safe to repeat. Network errors and `5xx` are retried on reads (list, info, download links, stats, rules, the share list and S3 credentials) and on chunked upload parts, because each part number can be sent again. A call is retried up to `maxRetries` times, 2 by default, with exponential backoff. The wait is `min(8 s, 500 ms·2ⁿ)`, and jitter keeps 50 to 100 % of it. The API sends no `Retry-After`. Every other call gets one attempt, including simple uploads, starting and completing a chunked upload, `update()`, `copy()`, `move()`, `delete()`, `rules.set()`, token and share creation, and share revocation. A `429` is never retried, and neither is any other `4xx`. The one exception is `TOO_MANY_CONCURRENT_CHUNKS` on a chunked part. The service stores nothing of a refused part, so the SDK sends it again within the same budget, and the refusal still counts toward the limit of 60 parts per 10 seconds. The SDK sends 6 parts at a time, which is the service's limit for parts in flight, so run one large upload at a time per account.
 - **Storage outages:** `503 STORAGE_UNAVAILABLE` means storage is briefly unreachable, and the service refuses object calls in windows of about 10 seconds. Reads and chunked parts retry it within `maxRetries`, which may not outlast the window, since the default 2 retries take under 2 seconds. Other calls get one attempt. When it still fails, try again after about 10 seconds. A chunked upload refused this way when it completes is aborted like any other failure, so run the whole `put()` again after about 10 seconds. A temporary link or an S3 `GetObject` also answers `503` when storage cannot read that one object at the moment or does not start sending it within 20 seconds. Try it again later.
 - **Timeouts:** there is no client timeout and no way to cancel a call. A request lasts as long as `fetch` waits.
-- **Rate limits:** every call with an API key also counts against the account-wide limit shared with `api.squarecloud.app`. That limit depends on the plan, starting at 30 calls a minute on the smallest one. Going over it is `429 RATE_LIMITED` and blocks the account for 30 minutes. More than 30 failed credentials in a minute block the IP for 5 minutes with the same code, valid keys included. The old `RATE_LIMIT` code is no longer sent and stays in `BlobErrorCode` as deprecated. Chunked upload parts skip the account-wide limit. An upload token has its own limit of 60 requests a minute, and going over it blocks the token for 5 minutes. On top of that, each operation has its own limit per account, and going over it is `429 RATE_LIMITED` for one full window:
+- **Rate limits:** every call with an API key also counts against the account-wide limit shared with `api.squarecloud.app`. That limit depends on the plan, starting at 30 calls a minute on the smallest one. Going over it is `429 RATE_LIMITED` and blocks the account for 30 minutes. An IP that sends more than 30 API keys of unknown accounts in a minute gets the same code for 5 minutes, and a valid key sent from it can be refused too. Chunked upload parts skip the account-wide limit. An upload token has its own limit of 60 requests a minute, and going over it blocks the token for 5 minutes. On top of that, each operation has its own limit per account, or per upload token for uploads made with one, and going over it is `429 RATE_LIMITED` for one full window:
 
 | Operation | Limit |
 |---|---|
-| Upload up to 90 MiB | 1/s (no limit on Pro and Enterprise) |
+| Upload up to 90 MiB | 1/s (no limit on Pro and Enterprise), and 4 at a time per account. Past 4, `429 TOO_MANY_CONCURRENT_UPLOADS`. |
 | Chunked upload | 5 per 10 s to start and to complete, 60 parts per 10 s, 10 aborts per 10 s |
 | List | 30 per 30 s |
 | Info | 60/min |
@@ -363,11 +365,12 @@ try {
 | Upload tokens (create) | 120/min |
 | Shares | 30/min to create, 20/min to list |
 | S3 credentials | 10/h |
-| S3 gateway (per 10 s) | Hobby 100, Standard 200, Pro 400, Enterprise 600, plus 20 copies and 2000 deleted keys |
-| S3 gateway transfers | About 64 downloads and 64 uploads at a time per server, or 256 each on Enterprise. Past that, `SlowDown`. |
-| Temporary download links (visitors) | 60/min per IP, and 300/min across all of an account's links (1200 on Enterprise). About 64 downloads at a time per server, or 256 on Enterprise. |
+| Reads through S3 and temporary links | One limit per account and minute for S3 `GetObject` and `HeadObject` and for temporary links. It grows with the number of objects you store, up to a ceiling that is higher on bigger plans. |
+| Other S3 requests (per 10 s) | Hobby 100, Standard 200, Pro 400, Enterprise 600, plus 20 copies and 2000 deleted keys |
+| S3 transfers | 64 downloads and 64 uploads at a time, or 256 each on Enterprise. Past that, a download waits a few seconds for its turn before `SlowDown`, and an upload gets `SlowDown` at once. |
+| Temporary links (visitors) | 60/min per IP, and 64 downloads at a time across the account's links, or 256 on Enterprise |
 | Share links (visitors) | 300/min per link to a public object, 60/min per link to a private one |
-| Daily downloads | Per UTC day, a number of downloads and an amount of data, which is a multiple of what the account stores. Both are larger on bigger plans, and `stats().downloads` reports them with today's use. S3 `GetObject` and temporary and share links count, and public URLs on the CDN never do. |
+| Daily downloads | Per UTC day, a number of downloads and an amount of data, which is a multiple of what the account stores and never under 1 GB. Both are larger on bigger plans, and `stats().downloads` reports them with today's use. S3 `GetObject` and temporary and share links count, and public URLs on the CDN never do. |
 
 A link past its limit answers a plain `429` page, not a JSON error. Past the daily download limit, the S3 gateway answers `403 AccessDenied` and links answer `429` with `Retry-After`, the seconds until 00:00 UTC. The download that crosses the limit is still served, a refused download does not count, and bytes a download did not send are given back.
 

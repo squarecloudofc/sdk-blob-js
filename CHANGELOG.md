@@ -1,5 +1,23 @@
 # @squarecloud/blob
 
+## 4.3.1
+
+### Patch Changes
+
+- The documentation follows the current limits and errors of Blob Storage. No code changes.
+  
+  **Changes**
+  
+  - `OBJECT_BUSY` is documented on `copy()`, `move()` and `update()` too. A copy or a move throws it as a `409`, and `update()` reports it as the `code` of the object. It means that another request was changing the same object at that moment, so try again.
+  - The README has the current limit on reads. S3 `GetObject` and `HeadObject` and temporary links share one limit per account and minute, which grows with the number of objects you store.
+  - The README and `Stats` say that the daily amount of download data is never under 1 GB.
+  - The README and the documentation of `update()` and `delete()` say that a public object that was opened with query parameters may stay on the CDN until its cache time ends, even after you delete it or make it private.
+  - The README and the documentation of `shares.create()` say that sharing needs `blob:read` as well as `blob:write`.
+  
+  **Fixes**
+  
+  - The README said that too many failed credentials block an IP. Only API keys of accounts that do not exist count.
+
 ## 4.3.0
 
 ### Minor Changes

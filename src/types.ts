@@ -333,7 +333,11 @@ export type UpdateResult =
 			/** The id you passed. */
 			object: string;
 			ok: false;
-			/** Why this object was not changed, such as `OBJECT_NOT_FOUND` or `PERMISSION_DENIED`. */
+			/**
+			 * Why this object was not changed, such as `OBJECT_NOT_FOUND`. With
+			 * `OBJECT_BUSY`, another request was changing it at the same moment, so
+			 * try that id again. With `VISIBILITY_CHANGE_FAILED`, it is still public.
+			 */
 			code: BlobErrorCode;
 	  };
 
@@ -517,7 +521,8 @@ export type Stats = {
 		count: number;
 		/**
 		 * The bytes the account can download a day. It is a multiple of what the
-		 * account stores, larger on bigger plans, so uploading raises it.
+		 * account stores, larger on bigger plans, so uploading raises it. It is
+		 * never under 1,000,000,000 bytes (1 GB).
 		 */
 		limit_bytes: number;
 		/** How many downloads the account can make a day, which depends on the plan. */

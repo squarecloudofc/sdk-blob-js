@@ -71,9 +71,9 @@ export type BlobErrorCode =
 	| "UPDATE_FAILED"
 	| "DELETE_FAILED"
 	/**
-	 * Reported in `failed` of a batch `delete()` when another request was
-	 * deleting or replacing the same object at that moment. The object may still
-	 * exist, so try that id again.
+	 * Another request was changing the same object at that moment, so try again.
+	 * It is the 409 of `copy()` and `move()`, and the code of one object in the
+	 * results of `update()` and in `failed` of a batch `delete()`.
 	 */
 	| "OBJECT_BUSY"
 	| "TOO_MANY_OBJECTS"
@@ -84,8 +84,8 @@ export type BlobErrorCode =
 	| "INVALID_CONTINUATION_TOKEN"
 	// Chunked uploads
 	/**
-	 * 429 when more than 6 parts are in flight for the account. The SDK sends the
-	 * part again within `maxRetries`.
+	 * 429 when more than 6 parts are in flight for the account, or when the same
+	 * part is still being stored. The SDK sends the part again within `maxRetries`.
 	 */
 	| "TOO_MANY_CONCURRENT_CHUNKS"
 	| "TOO_MANY_OPEN_UPLOADS"
