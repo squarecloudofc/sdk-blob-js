@@ -85,7 +85,7 @@ export type BlobErrorCode =
 	// Chunked uploads
 	/**
 	 * 429 when more than 6 parts are in flight for the account, or when the same
-	 * part is still being stored. The SDK sends the part again within `maxRetries`.
+	 * part is still being stored. The SDK sends the part again for about 2 minutes.
 	 */
 	| "TOO_MANY_CONCURRENT_CHUNKS"
 	| "TOO_MANY_OPEN_UPLOADS"

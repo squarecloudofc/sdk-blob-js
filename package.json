@@ -1,7 +1,7 @@
 {
 	"name": "@squarecloud/blob",
 	"private": false,
-	"version": "4.3.1",
+	"version": "4.4.0",
 	"description": "Official Square Cloud Blob Storage SDK for JavaScript and TypeScript: S3-compatible object storage, large uploads, private files and share links.",
 	"type": "module",
 	"main": "lib/index.cjs",

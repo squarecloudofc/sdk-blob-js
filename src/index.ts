@@ -72,6 +72,9 @@ const CHUNKED_THRESHOLD = 90 * 1024 * 1024;
 const PART_SIZE = 16 * 1024 * 1024;
 // The service refuses a 7th part in flight with TOO_MANY_CONCURRENT_CHUNKS.
 const PART_CONCURRENCY = 6;
+// How long to keep sending a part the service refuses as busy. It can hold a
+// part for up to 2 minutes while it stores a copy whose answer was lost.
+const BUSY_PART_WAIT_MS = 120_000;
 
 /** Options for the {@link SquareCloudBlob} constructor. */
 export type SquareCloudBlobOptions = {
@@ -82,9 +85,10 @@ export type SquareCloudBlobOptions = {
 	 * @remarks
 	 * Only calls that are safe to repeat are retried. Reads and the parts of a
 	 * chunked upload are retried after a network error or a 5xx response. A part
-	 * refused with 429 `TOO_MANY_CONCURRENT_CHUNKS` is also sent again. No other
-	 * 429 is retried, and every other call gets one attempt. The wait before a
-	 * retry doubles from 0.5 seconds up to 8 seconds, and random jitter shortens
+	 * refused with 429 `TOO_MANY_CONCURRENT_CHUNKS` does not count as one of these
+	 * retries. It is sent again for about 2 minutes, unless this option is 0. No
+	 * other 429 is retried, and every other call gets one attempt. The wait before
+	 * a retry doubles from 0.5 seconds up to 8 seconds, and random jitter shortens
 	 * it by up to half.
 	 */
 	maxRetries?: number;
@@ -170,7 +174,11 @@ export class SquareCloudBlob {
 		const idempotent =
 			method === "GET" || (method === "PUT" && path === "objects/chunked");
 
-		for (let attempt = 0; ; attempt++) {
+		let attempt = 0;
+		let busyAttempt = 0;
+		let busyWait = 0;
+		for (;;) {
+			let busy = false;
 			let response: Response | undefined;
 			let text = "";
 			try {
@@ -200,23 +208,21 @@ export class SquareCloudBlob {
 				// block. The exception is TOO_MANY_CONCURRENT_CHUNKS, which stores nothing.
 				// It happens, for example, when a part is resent after a network error
 				// while the server still stores the first copy.
-				// ponytail: shares the maxRetries budget; a dedicated one if parallel large uploads matter
-				const busy = code === "TOO_MANY_CONCURRENT_CHUNKS";
-				if (
-					!idempotent ||
-					(response.status < 500 && !busy) ||
-					attempt >= this.maxRetries
-				) {
-					throw error;
-				}
+				// That can take longer than maxRetries covers, so it has its own budget.
+				busy = code === "TOO_MANY_CONCURRENT_CHUNKS" && this.maxRetries > 0;
+				const again = busy
+					? busyWait < BUSY_PART_WAIT_MS
+					: response.status >= 500 && attempt < this.maxRetries;
+				if (!idempotent || !again) throw error;
 			}
 
 			// The service sends no Retry-After header, so the wait is an exponential
 			// backoff with jitter, capped at 8 seconds.
-			const delay = Math.min(8_000, 500 * 2 ** attempt);
-			await new Promise((resolve) =>
-				setTimeout(resolve, delay * (0.5 + Math.random() / 2)),
-			);
+			const tries = busy ? busyAttempt++ : attempt++;
+			const delay =
+				Math.min(8_000, 500 * 2 ** tries) * (0.5 + Math.random() / 2);
+			if (busy) busyWait += delay;
+			await new Promise((resolve) => setTimeout(resolve, delay));
 		}
 	}
 

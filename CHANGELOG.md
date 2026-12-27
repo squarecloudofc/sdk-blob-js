@@ -1,5 +1,19 @@
 # @squarecloud/blob
 
+## 4.4.0
+
+### Minor Changes
+
+- A large upload no longer fails when the connection drops while a part is being stored.
+  
+  **Fixed**
+  
+  - When the answer to a part was lost, the service could still be storing that part and refused the copy with `TOO_MANY_CONCURRENT_CHUNKS`. The SDK gave up after about 1.5 seconds and aborted the whole upload. It now keeps sending the part for about 2 minutes, which is the longest the service holds one.
+  
+  **Changed**
+  
+  - The parts refused with `TOO_MANY_CONCURRENT_CHUNKS` no longer count toward `maxRetries`, so large uploads that run at the same time on one account wait for each other instead of failing. `maxRetries: 0` still turns every retry off.
+
 ## 4.3.1
 
 ### Patch Changes

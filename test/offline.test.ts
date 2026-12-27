@@ -248,6 +248,49 @@ stub(({ method, url }) => {
 assert.equal((await blob.put(big, { name: "f" })).parts, 7);
 assert.equal(tries["2"], 2);
 
+// Chunked: the answer to a part is lost while the service still stores it, so
+// the part is refused as busy for longer than maxRetries covers
+let copies = 0;
+stub(({ method, url }) => {
+	if (method === "POST") return ok({ upload: "h", id: "x", chunk });
+	if (url.searchParams.get("part") !== "2") return ok({ id: "x", parts: 7 });
+	copies++;
+	if (copies === 1) offline();
+	return copies <= 7
+		? [429, { status: "error", code: "TOO_MANY_CONCURRENT_CHUNKS" }]
+		: ok();
+});
+assert.equal((await blob.put(big, { name: "f" })).parts, 7);
+assert.equal(copies, 8);
+
+// ...but not forever: past the 2 minutes the service can hold a part, it aborts
+const busy = [429, { status: "error", code: "TOO_MANY_CONCURRENT_CHUNKS" }];
+const alwaysBusy = ({ method, url }: Call) =>
+	method === "POST"
+		? ok({ upload: "h", id: "x", chunk })
+		: url.searchParams.get("part") === "2"
+			? (busy as [number, unknown])
+			: ok();
+delays.length = 0;
+stub(alwaysBusy);
+await assert.rejects(blob.put(big, { name: "f" }), {
+	code: "TOO_MANY_CONCURRENT_CHUNKS",
+});
+const waited = delays.reduce((sum, ms) => sum + ms, 0);
+assert.ok(waited >= 120_000 && waited <= 128_000, `waited ${waited} ms`);
+assert.equal(calls.at(-1)?.method, "DELETE");
+
+// ...and maxRetries: 0 still turns every retry off
+stub(alwaysBusy);
+await assert.rejects(
+	new SquareCloudBlob("key", { maxRetries: 0 }).put(big, { name: "f" }),
+	{ code: "TOO_MANY_CONCURRENT_CHUNKS" },
+);
+assert.equal(
+	calls.filter((c) => c.url.searchParams.get("part") === "2").length,
+	1,
+);
+
 // Chunked: a failed part aborts the upload
 stub(({ method, url }) =>
 	method === "POST"
