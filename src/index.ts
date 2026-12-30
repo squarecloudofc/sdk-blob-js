@@ -216,8 +216,8 @@ export class SquareCloudBlob {
 				if (!idempotent || !again) throw error;
 			}
 
-			// The service sends no Retry-After header, so the wait is an exponential
-			// backoff with jitter, capped at 8 seconds.
+			// Nothing retried here carries a Retry-After header (only RATE_LIMITED does),
+			// so the wait is an exponential backoff with jitter, capped at 8 seconds.
 			const tries = busy ? busyAttempt++ : attempt++;
 			const delay =
 				Math.min(8_000, 500 * 2 ** tries) * (0.5 + Math.random() / 2);
@@ -254,8 +254,8 @@ export class SquareCloudBlob {
 	 * no active plan, and 403 `UPGRADE_REQUIRED` for an option your plan lacks,
 	 * such as `metadata` below Pro.
 	 * @throws {SquareCloudBlobError} 429 `RATE_LIMITED` past the upload rate
-	 * limit, which is one upload a second below Pro. Wait for the window to pass
-	 * before you try again.
+	 * limit, which is 5 uploads a second on Hobby and 10 on Standard. Wait for the
+	 * window to pass before you try again.
 	 * @throws {SquareCloudBlobError} 503 `STORAGE_UNAVAILABLE` while storage is
 	 * briefly unreachable. Run the whole `put()` again after about 10 seconds.
 	 * @throws {Error} When the path cannot be opened in Node.js, or for any path

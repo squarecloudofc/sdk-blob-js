@@ -1,5 +1,17 @@
 # @squarecloud/blob
 
+## 4.4.1
+
+### Patch Changes
+
+- The documentation follows the new upload limits of Blob Storage. No code changes.
+  
+  **Changes**
+  
+  - The README and the documentation of `put()` have the current limit on uploads up to 90 MiB, which is 5 a second on Hobby and 10 a second on Standard. Pro and Enterprise have no limit per second. An account still sends at most 4 uploads at a time on every plan.
+  - The README says that uploads up to 90 MiB do not count toward the account-wide limit, as chunked upload parts already did not.
+  - The README says that a `429 RATE_LIMITED` from the limit of one operation carries `Retry-After`. The SDK still never retries it.
+
 ## 4.4.0
 
 ### Minor Changes
